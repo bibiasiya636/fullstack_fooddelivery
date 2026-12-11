@@ -8,13 +8,15 @@ function Checkout({ cart, clearCart }) {
   const [address, setAddress] = useState("");
   const [payment, setPayment] = useState("Cash on Delivery");
   const [orderPlaced, setOrderPlaced] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const total = cart.reduce(
     (sum, item) => sum + Number(item.price) * item.quantity,
     0
   );
 
-  const handlePlaceOrder = (e) => {
+  const handlePlaceOrder = async (e) => {
     e.preventDefault();
 
     if (cart.length === 0) {
@@ -22,8 +24,53 @@ function Checkout({ cart, clearCart }) {
       return;
     }
 
-    setOrderPlaced(true);
-    clearCart();
+    setLoading(true);
+    setError("");
+
+    const orderData = {
+      customerName: name.trim(),
+      customerEmail: "",
+      phone: phone.trim(),
+      address: address.trim(),
+      items: cart.map((item) => ({
+        name: item.name,
+        price: Number(item.price),
+        quantity: item.quantity,
+        image: item.image || item.imageUrl || "",
+      })),
+      totalAmount: total,
+      paymentMethod: payment,
+    };
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/orders",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(orderData),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Order placement failed");
+      }
+
+      setOrderPlaced(true);
+      clearCart();
+
+    } catch (err) {
+      console.error("Order placement error:", err);
+      setError(
+        err.message || "Unable to place order. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (orderPlaced) {
@@ -41,12 +88,16 @@ function Checkout({ cart, clearCart }) {
   return (
     <div className="checkout-container">
       <h1>Checkout</h1>
+
       <p className="checkout-subtitle">
         Complete your details to place your order.
       </p>
 
       <div className="checkout-content">
-        <form onSubmit={handlePlaceOrder} className="checkout-form">
+        <form
+          onSubmit={handlePlaceOrder}
+          className="checkout-form"
+        >
           <h2>Delivery Details</h2>
 
           <label>Full Name</label>
@@ -99,18 +150,34 @@ function Checkout({ cart, clearCart }) {
             UPI Payment
           </label>
 
-          <button type="submit" className="place-order-btn">
-            Place Order
+          {error && (
+            <p style={{ color: "red" }}>{error}</p>
+          )}
+
+          <button
+            type="submit"
+            className="place-order-btn"
+            disabled={loading}
+          >
+            {loading ? "Placing Order..." : "Place Order"}
           </button>
         </form>
 
         <div className="checkout-summary">
           <h2>Your Order</h2>
 
-          {cart.map((item) => (
-            <div className="checkout-item" key={item._id}>
-              <span>{item.name} × {item.quantity}</span>
-              <span>₹{Number(item.price) * item.quantity}</span>
+          {cart.map((item, index) => (
+            <div
+              className="checkout-item"
+              key={item._id || index}
+            >
+              <span>
+                {item.name} × {item.quantity}
+              </span>
+
+              <span>
+                ₹{Number(item.price) * item.quantity}
+              </span>
             </div>
           ))}
 

@@ -2,24 +2,57 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
-const path = require("path");
 require("dotenv").config();
 
 const foodRoutes = require("./routes/foodRoutes");
 const authRoutes = require("./routes/authRoutes");
+const orderRoutes = require("./routes/orderRoutes");
 
 const app = express();
-const frontendBuildPath = path.join(__dirname, "..", "frontend", "dist");
 
-// Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.static(frontendBuildPath));
 
-// Show incoming requests in terminal
-app.use((req, res, next) => {
-  console.log("Request received:", req.method, req.url);
-  next();
+// MongoDB connection with caching
+let cached = global.mongoose;
+
+if (!cached) {
+  cached = global.mongoose = {
+    conn: null,
+    promise: null
+  };
+}
+
+async function connectDB() {
+  if (cached.conn) {
+    return cached.conn;
+  }
+
+  if (!cached.promise) {
+    cached.promise = mongoose.connect(process.env.MONGO_URI)
+      .then((mongooseInstance) => mongooseInstance)
+      .catch((error) => {
+        cached.promise = null;
+        throw error;
+      });
+  }
+
+  cached.conn = await cached.promise;
+  return cached.conn;
+}
+
+// Connect to MongoDB before processing requests
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    console.error("MongoDB connection failed:", error);
+
+    res.status(500).json({
+      message: "Database connection failed"
+    });
+  }
 });
 
 // Food routes
@@ -28,6 +61,9 @@ app.use("/api/foods", foodRoutes);
 // Authentication routes
 app.use("/api/auth", authRoutes);
 
+// Order routes
+app.use("/api/orders", orderRoutes);
+
 // MongoDB test route
 app.get("/api/test", (req, res) => {
   res.json({
@@ -35,42 +71,34 @@ app.get("/api/test", (req, res) => {
     database:
       mongoose.connection.readyState === 1
         ? "Connected"
-        : "Not connected",
+        : "Not connected"
   });
 });
 
+// API fallback
 app.use("/api", (req, res) => {
-  res.status(404).json({ message: "API route not found" });
-});
-
-// Serve the frontend for client-side routes such as /login and /cart.
-app.use((req, res, next) => {
-  if (req.method !== "GET") {
-    return next();
-  }
-
-  res.sendFile(path.join(frontendBuildPath, "index.html"), (error) => {
-    if (error) {
-      next(error);
-    }
+  res.status(404).json({
+    message: "API route not found"
   });
 });
 
-// Connect to MongoDB
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => {
-    console.log("MongoDB connected successfully");
-    console.log("Database name:", mongoose.connection.name);
-  })
-  .catch((error) => {
-  console.log("MongoDB connection failed:");
-  console.log(error);
-});
+// Local development support
+if (require.main === module) {
+  connectDB()
+    .then(() => {
+      console.log("MongoDB connected successfully");
+      console.log("Database name:", mongoose.connection.name);
 
-// Start server
-const PORT = process.env.PORT || 5000;
+      const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+      app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT}`);
+      });
+    })
+    .catch((error) => {
+      console.error("MongoDB connection failed:", error);
+    });
+}
+
+// Export for Vercel
+module.exports = app;
